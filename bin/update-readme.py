@@ -119,11 +119,24 @@ def readme_sections(config):
     date = str(config.date or "")
     year = date.split("-", 1)[0]
     book_name = title or ""
+    def render_authors(authors):
+        if not authors:
+            return
+        if isinstance(authors, str):
+            return authors
+        assert isinstance(authors, list)
+        def render_author(author):
+            if isinstance(author, str):
+                return author
+            assert isinstance(author, dict)
+            return author["name"]
+        authors = ", ".join(map(render_author, authors))
+        return authors
     if title:
         if config.editor:
-            book_name = f"{config.editor} - {book_name}"
+            book_name = f"{render_authors(config.editor)} - {book_name}"
         elif config.author:
-            book_name = f"{config.author} - {book_name}"
+            book_name = f"{render_authors(config.author)} - {book_name}"
         if year:
             book_name = f"{book_name} ({year})"
 
