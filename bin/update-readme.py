@@ -98,13 +98,20 @@ def metadata_fields(config, key, label=None):
     if not label:
         # example: key="author" -> label="Author"
         label = key.capitalize()
-    value = getattr(config, key, None)
-    if not value:
-        return [(label, value)]
-    value_url = getattr(config, f"{key}_url", None)
-    if value_url:
-        value = f"[{value}]({value_url})"
-    return [(label, value)]
+    values = getattr(config, key, None)
+    if not values:
+        return [(label, values)]
+    if not isinstance(values, list):
+        values = [values]
+    def render_value(value):
+        if not isinstance(value, dict):
+            return value
+        result = value["name"]
+        if url := value.get("url"):
+            result = f"[{result}]({url})"
+        return result
+    values = list(map(render_value, values))
+    return [(label, values)]
 
 
 def readme_sections(config):
@@ -148,7 +155,13 @@ def readme_sections(config):
         def translate_label(label, label_map=label_map):
             "translate label"
             return label_map.get(label, label)
-    metadata = [f"- {translate_label(label)}: {value}" for label, value in fields if value]
+    def render_value(value):
+        if isinstance(value, list) and len(value) == 1:
+            value = value[0]
+        if isinstance(value, list):
+            return "\n  " + ",\n  ".join(value)
+        return f" {value}"
+    metadata = [f"- {translate_label(label)}:{render_value(value)}" for label, value in fields if value]
     if metadata:
         description.append("\n".join(metadata))
 
