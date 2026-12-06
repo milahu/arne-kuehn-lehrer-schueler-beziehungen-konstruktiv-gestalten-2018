@@ -303,6 +303,7 @@ tessdata_base_url = "https://github.com/tesseract-ocr/tessdata_best/raw/main"
 # # extent = "123 pages"
 # pages = 123
 # publisher = ""
+# publisher_url = ""
 # store_url = "https://www.amazon.de/dp/0000000000"
 # language = "de"  # German
 # language = "en"  # English

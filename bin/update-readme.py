@@ -94,6 +94,13 @@ def goodreads_fields(value):
     return [("Goodreads", value)]
 
 
+def publisher_fields(config):
+    value = config.publisher
+    if value and config.publisher_url:
+        value = f"[{value}]({config.publisher_url})"
+    return [("Publisher", value)]
+
+
 def readme_sections(config):
     title = config.title
     date = str(config.date or "")
@@ -120,7 +127,7 @@ def readme_sections(config):
         ("Introducer", config.introducer),
         ("Translator", config.translator),
         ("Contributor", config.contributor),
-        ("Publisher", config.publisher),
+        *publisher_fields(config),
         ("Published", date),
         ("Edition", config.edition),
         ("Language", LANGUAGE_NAMES.get(language, language)),

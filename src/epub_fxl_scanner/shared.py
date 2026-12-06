@@ -27,6 +27,7 @@ book_metadata_attributes = (
     "translator",
     "contributor",
     "publisher",
+    "publisher_url",
     "date",
     "edition",
     "language",
