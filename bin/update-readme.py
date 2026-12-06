@@ -160,6 +160,7 @@ def readme_sections(config):
         extent_field(config.extent),
         *isbn_fields(config.isbn),
         *goodreads_fields(config.goodreads),
+        # TODO render: original_language, original_title, original_subtitle, original_date, original_isbn, ...
     )
     translate_label = lambda x: x
     if language in field_label_map_by_language:

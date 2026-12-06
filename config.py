@@ -312,6 +312,11 @@ tessdata_base_url = "https://github.com/tesseract-ocr/tessdata_best/raw/main"
 # asin = ""
 # doi = ""
 # goodreads = 0 # goodreads.com book ID
+# original_language = "en"
+# original_title = ""
+# original_subtitle = ""
+# original_date = 2020
+# original_isbn = 0000000000000
 # description = """
 # """
 
