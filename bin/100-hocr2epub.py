@@ -116,7 +116,18 @@ for option, name in (
 ):
     value = getattr(config, name, None)
     if value is not None:
-        args.extend([option, str(value)])
+        values = value
+        if not isinstance(values, list):
+            values = [values]
+        for value in values:
+            if isinstance(value, dict):
+                # TODO pass full dict as JSON string
+                # value = json.dumps(value)
+                # lossy: pass name only
+                value = value["name"]
+            else:
+                value = str(value)
+            args.extend([option, value])
 
 if config.color_pages:
     args.extend(["--color-image-pages", ",".join(map(str, config.color_pages))])
