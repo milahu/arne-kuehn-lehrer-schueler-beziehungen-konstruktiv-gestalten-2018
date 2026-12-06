@@ -86,6 +86,13 @@ def extent_field(value):
     return ("Extent", value)
 
 
+def goodreads_fields(value):
+    # TODO handle multiple values = list of book IDs
+    if value:
+        value = f"[{value}](https://www.goodreads.com/book/show/{value})"
+    return [("Goodreads", value)]
+
+
 def readme_sections(config):
     title = config.title
     date = str(config.date or "")
@@ -115,6 +122,7 @@ def readme_sections(config):
         ("Language", LANGUAGE_NAMES.get(language, language)),
         extent_field(config.extent),
         *isbn_fields(config.isbn),
+        *goodreads_fields(config.goodreads),
     )
     translate_label = lambda x: x
     if language in field_label_map_by_language:
