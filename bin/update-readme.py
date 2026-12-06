@@ -35,6 +35,7 @@ LANGUAGE_NAMES = {
 field_label_map_by_language = {
     # german
     "de": {
+        "Editor": "Herausgeber",
         "Author": "Autor",
         "Introducer": "Vorwort",
         "Translator": "Übersetzer",
@@ -99,7 +100,9 @@ def readme_sections(config):
     year = date.split("-", 1)[0]
     book_name = title or ""
     if title:
-        if config.author:
+        if config.editor:
+            book_name = f"{config.editor} - {book_name}"
+        elif config.author:
             book_name = f"{config.author} - {book_name}"
         if year:
             book_name = f"{book_name} ({year})"
@@ -112,6 +115,7 @@ def readme_sections(config):
 
     language = config.language
     fields = (
+        ("Editor", config.editor),
         ("Author", config.author),
         ("Introducer", config.introducer),
         ("Translator", config.translator),

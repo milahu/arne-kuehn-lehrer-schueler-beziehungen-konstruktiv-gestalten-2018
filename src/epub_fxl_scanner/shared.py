@@ -21,6 +21,7 @@ debug_load_config = False
 book_metadata_attributes = (
     "title",
     "subtitle",
+    "editor",
     "author",
     "introducer",
     "translator",

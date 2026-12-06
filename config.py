@@ -292,6 +292,7 @@ tessdata_base_url = "https://github.com/tesseract-ocr/tessdata_best/raw/main"
 
 # title = ""
 # subtitle = ""
+# editor = ""
 # author = ""
 # introducer = ""
 # contributor = ""
