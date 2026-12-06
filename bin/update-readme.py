@@ -94,11 +94,17 @@ def goodreads_fields(value):
     return [("Goodreads", value)]
 
 
-def publisher_fields(config):
-    value = config.publisher
-    if value and config.publisher_url:
-        value = f"[{value}]({config.publisher_url})"
-    return [("Publisher", value)]
+def metadata_fields(config, key, label=None):
+    if not label:
+        # example: key="author" -> label="Author"
+        label = key.capitalize()
+    value = getattr(config, key, None)
+    if not value:
+        return [(label, value)]
+    value_url = getattr(config, f"{key}_url", None)
+    if value_url:
+        value = f"[{value}]({value_url})"
+    return [(label, value)]
 
 
 def readme_sections(config):
@@ -122,12 +128,12 @@ def readme_sections(config):
 
     language = config.language
     fields = (
-        ("Editor", config.editor),
-        ("Author", config.author),
-        ("Introducer", config.introducer),
-        ("Translator", config.translator),
-        ("Contributor", config.contributor),
-        *publisher_fields(config),
+        *metadata_fields(config, "editor"),
+        *metadata_fields(config, "author"),
+        *metadata_fields(config, "introducer"),
+        *metadata_fields(config, "translator"),
+        *metadata_fields(config, "contributor"),
+        *metadata_fields(config, "publisher"),
         ("Published", date),
         ("Edition", config.edition),
         ("Language", LANGUAGE_NAMES.get(language, language)),
