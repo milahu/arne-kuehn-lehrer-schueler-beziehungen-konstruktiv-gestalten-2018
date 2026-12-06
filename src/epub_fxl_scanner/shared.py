@@ -31,6 +31,7 @@ book_metadata_attributes = (
     "language",
     "extent",
     "isbn",
+    "goodreads",
     "description",
     "store_url",
     "cover_image",
