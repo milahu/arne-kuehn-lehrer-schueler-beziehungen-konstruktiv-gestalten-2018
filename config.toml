@@ -1,0 +1,143 @@
+# Book metadata. Uncomment the fields that apply.
+# title = ""
+# subtitle = ""
+# author = ""
+# author = [
+#     { name = "Author 1", url = "https://a1.org/" },
+#     { name = "Author 2", url = "https://a2.org/" },
+# ]
+# editor = ""
+# compiler = ""
+# introducer = ""
+# translator = ""
+# contributor = ""
+# subject = ""
+# publisher = { name = "", url = "" }
+# publisher_url = ""
+# date = 2025
+# edition = 1
+# extent = "123 pages"
+# language = "en"
+# isbn = "" # Use a string to preserve leading zeroes.
+# asin = ""
+# doi = ""
+# goodreads = 0
+# store_url = ""
+# cover_image = "075-level/001.tiff"
+# description = """
+# Book description.
+# """
+
+# Cover pages default to num_pages + 1 and num_pages + 2.
+num_pages = 0
+# front_cover_page = 1
+# back_cover_page = 2
+# The spine defaults to the back cover page.
+# spine_cover_page = 2
+spine_width_px = 0
+front_flap_page = 0
+back_flap_page = 0
+extra_cover_pages = []
+color_pages = []
+# image_pages defaults to color_pages, including the covers.
+
+# Physical dimensions before unbinding.
+page_width_mm = 0
+page_height_mm = 0
+pages_block_depth_mm = 0
+# Override the default softcover allowances if needed.
+# book_width_mm = 0.5
+# book_height_mm = 0
+# book_depth_mm = 0.6
+# Unbinding removes 5 mm by default. Override individual widths when measured.
+# unbinded_page_width_mm = -5
+# unbinded_page_width_front_top_mm = -5
+# unbinded_page_width_front_bottom_mm = -5
+# unbinded_page_width_back_top_mm = -5
+# unbinded_page_width_back_bottom_mm = -5
+
+# Text block height runs from the first ascender line to the last baseline.
+text_block_width_mm = 0
+text_block_height_mm = 0
+
+# Scanner limits and the physical edge fed into the scanner first.
+max_scan_width_mm = 215.88
+max_scan_height_mm = 355.567
+scan_top_edge = "inside"
+outside_edge_detection_min_margin_mm = 2.0
+scan_margin_mm = 10
+scan_resolution = 600
+scan_format = "tiff"
+scan_mode = "True Gray"
+scan_source = "Automatic Document Feeder(left aligned,Duplex)"
+
+# OpenCV TIFF compression tag 259, Adobe Deflate value 8.
+cv2_imwrite_params = [259, 8]
+pil_image_save_kwargs = { format = "TIFF", compression = "tiff_adobe_deflate" }
+compressed_image_format = "jpg"
+
+cover_scanner_calibration_file = "data/scanner-calibration/canon-canoscan-lide-100/sn-KDKD91310/012-fix-colors.calibration.json"
+
+# Crop boxes use [left, top, right, bottom] and default to crop_size and crop_x.
+do_crop = false
+crop_size = [1580, 2480]
+crop_x = 168
+# crop_odd_box = [168, 0, 1748, 2480]
+# crop_even_box = [0, 0, 1580, 2480]
+
+cover_lowthresh = 0.2
+cover_highthresh = 0.9
+text_lowthresh = 0.3
+images_lowthresh = 0.05
+do_level = true
+lowthresh = 0.3
+image_viewer = "feh"
+
+fill_white_pages_lightness_file = "0683-lightness.txt"
+fill_white_pages_white_lightness_threshold = 0.9998999999999999 # 99.99%
+# deskew_lightness_file = "0683-lightness.txt"
+# deskew_white_lightness_threshold = 0.9995
+# deskew_black_lightness_threshold = 0.0005
+# deskew_dark_lightness_threshold = 0.25
+# deskew_ignore_pages = []
+# deskew_fix_page_size_keep_small_pages = false
+
+ocr_lang = "deu+eng"
+tessdata_dir = "tessdata_best"
+tessdata_cache_dir = "$HOME/.cache/tessdata_best"
+tessdata_base_url = "https://github.com/tesseract-ocr/tessdata_best/raw/main"
+
+# EPUB output settings.
+# epub_image_format = "avif"
+# epub_text_format = "html"
+# epub_images_directory_path = "OEBPS/images"
+
+github_repo_owner = ""
+github_repo_name = ""
+# URLs can reference other top-level config values by name.
+canonical_url_base = "https://{github_repo_owner}.github.io/{github_repo_name}/"
+git_repo_mirror_urls = [
+    "https://github.com/{github_repo_owner}/{github_repo_name}",
+    "https://codeberg.org/{github_repo_owner}/{github_repo_name}",
+    "https://git.disroot.org/{github_repo_owner}/{github_repo_name}",
+    "http://gg6zxtreajiijztyy5g6bt5o6l3qu32nrg7eulyemlhxwwl6enk6ghad.onion/{github_repo_owner}/{github_repo_name}",
+    "http://git.dkforestseeaaq2dqz2uflmlsybvnq2irzn4ygyvu53oazyorednviid.onion/{github_repo_owner}/{github_repo_name}",
+    "http://it7otdanqu7ktntxzm427cba6i53w6wlanlh23v5i3siqmos47pzhvyd.onion/{github_repo_owner}/{github_repo_name}",
+    "http://gdatura24gtdy23lxd7ht3xzx6mi7mdlkabpvuefhrjn4t5jduviw5ad.onion/{github_repo_owner}/{github_repo_name}",
+]
+
+# Original edition. Uncomment the table header and the fields that apply.
+# [original]
+# language = "en"
+# title = "Some Title"
+# subtitle = "Some Subtitle"
+# date = 2020
+# isbn = "12345"
+# goodreads = 12345
+# store_url = "https://www.amazon.com/dp/12345"
+
+[git_repo_onion_hosts]
+"righttoprivacy.onion" = "gg6zxtreajiijztyy5g6bt5o6l3qu32nrg7eulyemlhxwwl6enk6ghad.onion"
+"darkforest.onion" = "git.dkforestseeaaq2dqz2uflmlsybvnq2irzn4ygyvu53oazyorednviid.onion"
+"darktea.onion" = "it7otdanqu7ktntxzm427cba6i53w6wlanlh23v5i3siqmos47pzhvyd.onion"
+"gdatura.onion" = "gdatura24gtdy23lxd7ht3xzx6mi7mdlkabpvuefhrjn4t5jduviw5ad.onion"

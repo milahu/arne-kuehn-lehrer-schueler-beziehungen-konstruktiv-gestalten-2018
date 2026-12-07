@@ -89,7 +89,6 @@ args += [
     # "--images-directory-path", config.epub_images_directory_path,
 
     "--text-format", config.epub_text_format,
-    # TODO? move these config items to 000-config.py
     "--doc-modified", doc_modified,
 
     "--fulltext-print-preserve-page-parity",

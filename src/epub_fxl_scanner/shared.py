@@ -1,14 +1,13 @@
 from pathlib import Path
-import importlib.util
+import runpy
+import tomllib
 import re
 from typing import Iterable
 from collections import defaultdict
 from types import SimpleNamespace
-import types
+from types import ModuleType
 
-config_path = Path("config.py")
-
-new_config_path = Path("config.py")
+config_path = Path("config.toml")
 
 # old config paths
 old_config_path_030_txt = Path("030-measure-page-size.txt")
@@ -20,6 +19,7 @@ debug_load_config = False
 
 book_metadata_attributes = (
     "title",
+    "subject",
     "subtitle",
     "editor",
     "compiler",
@@ -35,11 +35,7 @@ book_metadata_attributes = (
     "extent",
     "isbn",
     "goodreads",
-    "original_language",
-    "original_title",
-    "original_subtitle",
-    "original_date",
-    "original_isbn",
+    "original",
     "description",
     "store_url",
     "cover_image",
@@ -49,61 +45,97 @@ book_metadata_attributes = (
 
 
 def _set_book_metadata_defaults(config):
+    original = getattr(config, "original", None) or {}
+    for field in ("language", "title", "subtitle", "date", "isbn", "goodreads", "store_url"):
+        attr = f"original_{field}"
+        if not hasattr(config, attr):
+            setattr(config, attr, original.get(field))
+
     for attr in book_metadata_attributes:
         if not hasattr(config, attr):
             setattr(config, attr, None)
 
 
-def load_config(config_path=config_path, base_config=None):
+_CONFIG_REFERENCE = re.compile(r"\{\{([A-Za-z_][A-Za-z0-9_]*)\}\}|\{([A-Za-z_][A-Za-z0-9_]*)\}")
 
+
+def _expand_config_references(values):
+    resolved = {}
+    pending = []
+
+    def resolve(name):
+        if name in resolved:
+            return resolved[name]
+        if name in pending:
+            chain = " -> ".join([*pending, name])
+            raise ValueError(f"Circular config reference: {chain}")
+        pending.append(name)
+        resolved[name] = expand(values[name])
+        pending.pop()
+        return resolved[name]
+
+    def substitute(match):
+        escaped, name = match.groups()
+        if escaped:
+            return "{" + escaped + "}"
+        if name not in values:
+            return match.group()
+        value = resolve(name)
+        if isinstance(value, (list, dict)):
+            raise ValueError(f"Config reference {{{name}}} must refer to a scalar value")
+        return str(value)
+
+    def expand(value):
+        if isinstance(value, str):
+            return _CONFIG_REFERENCE.sub(substitute, value)
+        if isinstance(value, list):
+            return [expand(item) for item in value]
+        if isinstance(value, dict):
+            return {key: expand(item) for key, item in value.items()}
+        return value
+
+    return {name: resolve(name) for name in values}
+
+
+def load_config(config_path=config_path, base_config=None):
+    """Load a TOML file and compute the settings used by the scanner."""
+    config_path = Path(config_path)
     if debug_load_config:
         print(f"loading config: {config_path}")
 
-    if config_path == new_config_path and not config_path.exists():
-        # load old config files
+    if config_path == Path("config.toml") and not config_path.exists():
+        if Path("config.py").exists() or Path("000-config.py").exists():
+            raise FileNotFoundError("Run scripts/import-config.py to create config.toml.")
+        # Retain support for the original measurement files.
         config = None
         if old_config_path_030_txt.exists():
-            config = load_bash_config(old_config_path_030_txt, base_config=config)
+            config = load_bash_config(old_config_path_030_txt)
         if old_config_path_050_py.exists():
-            config = load_config(old_config_path_050_py, base_config=config)
-        elif old_config_path_050_txt.exists():
-            config = load_bash_config(old_config_path_050_txt, base_config=config)
-        if config:
+            base_config = config
+            values = {
+                name: value
+                for name, value in runpy.run_path(str(old_config_path_050_py)).items()
+                if not name.startswith("_") and not isinstance(value, ModuleType)
+            }
+        elif old_config_path_050_txt.exists() or config is not None:
+            if old_config_path_050_txt.exists():
+                config = load_bash_config(old_config_path_050_txt, base_config=config)
             _set_book_metadata_defaults(config)
             return config
-        # else: no old config was loaded
+        else:
+            raise FileNotFoundError(config_path)
+    else:
+        with config_path.open("rb") as file:
+            values = tomllib.load(file)
+        if base_config is not None:
+            values = vars(base_config) | values
+        values = _expand_config_references(values)
 
-    spec = importlib.util.spec_from_file_location("config", config_path)
-    if spec is None or spec.loader is None:
-        raise RuntimeError(f"Failed to load {config_path}")
-
-    config = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(config)
-
-    # convert module to namespace
-    # to make it pickle-able for multiprocessing
-    # fix: TypeError: cannot pickle 'module' object
-    config = SimpleNamespace(
-        **{
-            name: value
-            for name, value in vars(config).items()
-            if not name.startswith("__")
-            and not isinstance(value, types.ModuleType)
-        }
-    )
-
-    if base_config:
-        # merge configs
-        for key in dir(config):
-            if key[0] == "_": continue
-            val = getattr(config, key)
-            if debug_load_config:
-                if hasattr(base_config, key) and getattr(base_config, key) != val:
-                    print(f"replacing config: {key}={val!r}")
-                else:
-                    print(f"merging config: {key}={val!r}")
-            setattr(base_config, key, val)
-        config = base_config
+    config = base_config if base_config is not None else SimpleNamespace()
+    for key, value in values.items():
+        if debug_load_config:
+            print(f"setting config: {key}={value!r}")
+        setattr(config, key, value)
 
     # allow appending some pages
     # without having to rename all files
@@ -153,6 +185,20 @@ def load_config(config_path=config_path, base_config=None):
     if not hasattr(config, "unbinded_page_width_mm"):
         # assume that a width of 5 mm was removed by unbinding the book
         config.unbinded_page_width_mm = config.page_width_mm - 5
+
+    settings = vars(config)
+    settings.setdefault("book_width_mm", config.page_width_mm + 0.5)
+    settings.setdefault("book_height_mm", config.page_height_mm)
+    if "pages_block_depth_mm" in settings:
+        settings.setdefault("book_depth_mm", config.pages_block_depth_mm + 0.6)
+    for position in ("front_top", "front_bottom", "back_top", "back_bottom"):
+        settings.setdefault(f"unbinded_page_width_{position}_mm", config.unbinded_page_width_mm)
+
+    if "crop_size" in settings:
+        width, height = config.crop_size
+        settings.setdefault("crop_even_box", (0, 0, width, height))
+        if "crop_x" in settings:
+            settings.setdefault("crop_odd_box", (config.crop_x, 0, config.crop_x + width, height))
 
     # Scanner geometry:
     # X is parallel to the scan top edge.
@@ -343,6 +389,16 @@ def load_config(config_path=config_path, base_config=None):
 
     if not hasattr(config, "grayscale_pages"):
         config.grayscale_pages = []
+
+    for name, value in (
+        ("front_cover_page", config.num_pages + 1),
+        ("back_cover_page", config.num_pages + 2),
+        ("front_flap_page", 0),
+        ("back_flap_page", 0),
+        ("extra_cover_pages", []),
+    ):
+        settings.setdefault(name, value)
+    settings.setdefault("spine_cover_page", config.back_cover_page)
 
     if not hasattr(config, "cover_pages"):
         config.cover_pages = []

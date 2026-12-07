@@ -52,7 +52,7 @@ config = load_config()
 # significantly more blue than red, while the original book content is black
 # or gray and therefore has approximately equal RGB components.
 #
-# All thresholds can be overridden in 000-config.py if necessary.
+# All thresholds can be overridden in config.toml if necessary.
 
 BLUE_MIN_B = getattr(config, "remove_blue_min_b", 80)
 BLUE_MIN_B_MINUS_R = getattr(config, "remove_blue_min_b_minus_r", 25)
