@@ -317,6 +317,18 @@ tessdata_base_url = "https://github.com/tesseract-ocr/tessdata_best/raw/main"
 # original_subtitle = ""
 # original_date = 2020
 # original_isbn = 0000000000000
+# # TODO move all "original_*" items to the "original" dict
+# original = {
+#   "language": "en",
+#   "title": "",
+#   "subtitle": "",
+#   "date": 2020,
+#   "isbn": "0",
+#   # "doi": "",
+#   "goodreads": 0,
+#   # TODO? rename store_url to amazon_url
+#   "store_url": "https://www.amazon.com/dp/0",
+# }
 # description = """
 # """
 
