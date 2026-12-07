@@ -120,6 +120,7 @@ def readme_sections(config):
     date = str(config.date or "")
     year = date.split("-", 1)[0]
     book_name = title or ""
+    title_subtitle = book_name
     def render_authors(authors):
         if not authors:
             return
@@ -134,6 +135,11 @@ def readme_sections(config):
         authors = ", ".join(map(render_author, authors))
         return authors
     if title:
+        if config.subtitle:
+            if not book_name.endswith((".", ":", "?", "!")):
+                book_name += ":"
+            book_name += " " + config.subtitle
+        title_subtitle = book_name
         if config.editor:
             book_name = f"{render_authors(config.editor)} - {book_name}"
         elif config.author:
@@ -143,7 +149,7 @@ def readme_sections(config):
 
     description = []
     if title:
-        description.append(f"{title}: {config.subtitle}" if config.subtitle else title)
+        description.append(title_subtitle)
     if config.description:
         description.append(config.description.strip("\r\n"))
 
