@@ -1385,3 +1385,299 @@ I verified that importing the historical `config.py` preserves all seven mirror 
 If the checkout has no `config.toml`, the importer starts from the repository template. Use `--output imported-config.toml` to preview changes in a separate file. The importer uses `tomlkit`, which is now included in `shell.nix`.
 
 Verified that both historical layouts still import, an invalid destination stays untouched, and running the same import twice produces no further changes.
+
+> ok, another thing that got lost in the migration from config.py to config.toml are arithmetic expressions like
+> ```ini
+> front_cover_page = num_pages + 1
+> back_cover_page = num_pages + 2
+>
+> unbinded_page_width_front_top_mm = unbinded_page_width_mm + 0
+> unbinded_page_width_front_bottom_mm = unbinded_page_width_mm + 0
+> unbinded_page_width_back_top_mm = unbinded_page_width_mm + 0
+> unbinded_page_width_back_bottom_mm = unbinded_page_width_mm + 0
+>
+> fill_white_pages_white_lightness_threshold = 99.99 / 100 # 99.99%
+> ```
+>
+> possible solution:
+> ```ini
+> front_cover_page = {"expr": "{num_pages} + 1"}
+> ```
+>
+> `"{num_pages} + 1"` is a simple arithmetic expression, including curly-brace-placeholders for other config values
+
+<details><summary>2 previous messages</summary>
+
+> I’ll add `{ expr = "…" }` support for arithmetic and update the importer to preserve formulas like `num_pages + 1`.
+>
+> <details><summary>Explored 2 files, ran 5 commands</summary>
+>
+> - Ran `sed -n '1,150p' src/epub_fxl_scanner/shared.py; rg -n 'import ast|import operator|def preserve_templates|def format_value|^#? ?(front_cover|back_cover|unbinded_page_width|fill_white)' src/epub_fxl_scanner/shared.py scripts/import-config.py config.toml; git status --short --untracked-files=no`
+>
+> <details><summary>Explored 2 files</summary>
+>
+> - Read `./src/epub_fxl_scanner/shared.py`
+> - Read `./config.toml`
+>
+> </details>
+>
+> - Ran `git show 6aa0758^:config.py | rg -n '^\w+.* = .*([+*/-]|^_)|^spine_cover_page|^book_height_mm' | head -55; sed -n '145,182p' scripts/import-config.py; ls -d /nix/store/*python3.14-tomlkit*/lib/python3.14/site-packages`
+>
+> - Ran ````python3 - <<'PY'
+> from pathlib import Path
+> p = Path('src/epub_fxl_scanner/shared.py')
+> s = p.read_text().replace('from pathlib import Path\n', 'import ast\nimport operator\nfrom pathlib import Path\n', 1)
+> s = s.replace('import ast\nimport operator\nimport re\nfrom types import SimpleNamespace\n\ndef load_bash_config', 'def load_bash_config')
+> i = s.index('def _expand_config_references(values):')
+> s = s[:i] + '''_ARITHMETIC_OPERATORS = {
+>     ast.Add: operator.add,
+>     ast.Sub: operator.sub,
+>     ast.Mult: operator.mul,
+>     ast.Div: operator.truediv,
+>     ast.FloorDiv: operator.floordiv,
+>     ast.Mod: operator.mod,
+> }
+>
+>
+> def evaluate_config_expression(expression, resolve):
+>     """Evaluate numeric arithmetic with braced config references."""
+>     def evaluate(node):
+>         if isinstance(node, ast.Constant) and type(node.value) in (int, float):
+>             return node.value
+>         if isinstance(node, ast.Set) and len(node.elts) == 1 and isinstance(node.elts[0], ast.Name):
+>             name = node.elts[0].id
+>             value = resolve(name)
+>             if type(value) not in (int, float):
+>                 raise ValueError(f"{{{name}}} must refer to a number")
+>             return value
+>         if isinstance(node, ast.BinOp) and type(node.op) in _ARITHMETIC_OPERATORS:
+>             return _ARITHMETIC_OPERATORS[type(node.op)](evaluate(node.left), evaluate(node.right))
+>         if isinstance(node, ast.UnaryOp):
+>             if isinstance(node.op, ast.UAdd):
+>                 return +evaluate(node.operand)
+>             if isinstance(node.op, ast.USub):
+>                 return -evaluate(node.operand)
+>         raise ValueError(f"Unsupported arithmetic syntax: {ast.unparse(node)}")
+>
+>     try:
+>         return evaluate(ast.parse(expression.strip(), mode="eval").body)
+>     except KeyError as exc:
+>         raise ValueError(f"Unknown config reference {{{exc.args[0]}}}") from exc
+>     except (SyntaxError, ArithmeticError) as exc:
+>         raise ValueError(f"Invalid arithmetic expression {expression!r}: {exc}") from exc
+>
+>
+> ''' + s[i:]
+> s = s.replace('''        if isinstance(value, dict):
+>             return {key: expand(item) for key, item in value.items()}
+> ''','''        if isinstance(value, dict):
+>             if value.keys() == {"expr"}:
+>                 expression = value["expr"]
+>                 if not isinstance(expression, str):
+>                     raise ValueError(f"Config expression in {pending[-1]} must be a string")
+>                 try:
+>                     return evaluate_config_expression(expression, resolve)
+>                 except ValueError as exc:
+>                     raise ValueError(f"Config expression in {pending[-1]}: {exc}") from exc
+>             return {key: expand(item) for key, item in value.items()}
+> ''')
+> s = s.replace('''        pending.append(name)
+>         resolved[name] = expand(values[name])
+>         pending.pop()
+>         return resolved[name]''','''        pending.append(name)
+>         try:
+>             resolved[name] = expand(values[name])
+>             return resolved[name]
+>         finally:
+>             pending.pop()''')
+> p.write_text(s)
+> p = Path('scripts/import-config.py')
+> s = p.read_text().replace('from datetime import date, datetime, time','from copy import deepcopy\nfrom datetime import date, datetime, time')
+> i = s.index('# Options used')
+> s = s[:i] + '''sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+> from epub_fxl_scanner.shared import evaluate_config_expression
+>
+>
+> ''' + s[i:]
+> s = s.replace('''        table = tomlkit.inline_table() if inline else tomlkit.table()''','''        table = tomlkit.inline_table() if inline or value.keys() == {"expr"} else tomlkit.table()''')
+> s = s.replace('''def preserve_templates(source, config):
+>     """Recover simple f-strings when they match the evaluated config value."""
+> ''','''class ArithmeticReferences(ast.NodeTransformer):
+>     def visit_Name(self, node):
+>         return ast.Set(elts=[node])
+>
+>
+> def preserve_templates(source, config):
+>     """Recover supported formulas and f-strings that match the evaluated values."""
+> ''')
+> s = s.replace('''    def recover(node, value):
+>         if isinstance(node, ast.JoinedStr)''','''    def recover(node, value):
+>         if type(value) in (int, float) and isinstance(node, (ast.BinOp, ast.UnaryOp, ast.Name)):
+>             expression = ast.unparse(ArithmeticReferences().visit(deepcopy(node)))
+>             try:
+>                 result = evaluate_config_expression(expression, config.__getitem__)
+>             except ValueError:
+>                 pass
+>             else:
+>                 if type(result) is type(value) and result == value:
+>                     return {"expr": expression}
+>         if isinstance(node, ast.JoinedStr)''')
+> # Legacy field conversions need the resolved values for derived metadata.
+> s = s.replace('    config = preserve_templates(source, config)\n','')
+> i = s.index('    original = {\n')
+> s = s[:i] + '    config = preserve_templates(source, config)\n\n' + s[i:]
+> p.write_text(s)
+> p = Path('config.toml')
+> s = p.read_text()
+> a = s.index('# Cover pages default')
+> b = s.index('spine_width_px', a)
+> s = s[:a] + '''# Cover pages follow the content pages. The spine shares the back cover page.
+> num_pages = 0
+> front_cover_page = { expr = "{num_pages} + 1" }
+> back_cover_page = { expr = "{num_pages} + 2" }
+> spine_cover_page = { expr = "{back_cover_page}" }
+> ''' + s[b:]
+> a = s.index('# Override the default softcover')
+> b = s.index('\n# Text block height', a)
+> s = s[:a] + '''# Override the default softcover allowances if needed.
+> book_width_mm = { expr = "{page_width_mm} + 0.5" }
+> book_height_mm = { expr = "{page_height_mm}" }
+> book_depth_mm = { expr = "{pages_block_depth_mm} + 0.6" }
+> # Unbinding removes 5 mm by default. Override individual widths when measured.
+> unbinded_page_width_mm = { expr = "{page_width_mm} - 5" }
+> unbinded_page_width_front_top_mm = { expr = "{unbinded_page_width_mm} + 0" }
+> unbinded_page_width_front_bottom_mm = { expr = "{unbinded_page_width_mm} + 0" }
+> unbinded_page_width_back_top_mm = { expr = "{unbinded_page_width_mm} + 0" }
+> unbinded_page_width_back_bottom_mm = { expr = "{unbinded_page_width_mm} + 0" }
+> ''' + s[b:]
+> s = s.replace('0.9998999999999999 # 99.99%', '{ expr = "99.99 / 100" } # 99.99%')
+> p.write_text(s)
+> p = Path('readme.md')
+> s = p.read_text()
+> i = s.index('## epub readers')
+> s = s[:i] + '''Use an inline table to keep a numeric setting linked to other settings.
+>
+> ```toml
+> front_cover_page = { expr = "{num_pages} + 1" }
+> ```
+>
+> Expressions can reference top-level numeric settings and use parentheses, unary
+> signs, and `+`, `-`, `*`, `/`, `//`, and `%`. The importer preserves supported
+> Python formulas when they match the evaluated legacy setting.
+>
+> ''' + s[i:]
+> p.write_text(s)
+> PY
+> git diff --check
+> PYTHONPATH=src python3 -c 'from epub_fxl_scanner.shared import load_config; c = load_config(); assert c.front_cover_page == 1 and c.fill_white_pages_white_lightness_threshold == 99.99 / 100'````
+>
+> - Ran `TOMLKIT_DIR=/nix/store/zbna8ld0al5caf421lrhz1iswqrbs2dh-python3.14-tomlkit-0.15.2/lib/python3.14/site-packages
+> PYTHONPATH="$TOMLKIT_DIR:src" python3 - <<'PY'
+> from pathlib import Path
+> import subprocess
+> import sys
+> import tempfile
+> import tomllib
+> from epub_fxl_scanner.shared import _expand_config_references, load_config
+>
+> assert _expand_config_references({
+>     'count': 8, 'page': {'expr': '({count} + 1) * -2 // 3 % 5'},
+>     'label': 'Page {page}', 'nested': [{'expr': '{page} / 2'}],
+> }) == {'count': 8, 'page': 4, 'label': 'Page 4', 'nested': [2.0]}
+> for expression, message in [
+>     ('{missing} + 1', 'Unknown config reference'),
+>     ('{text}', 'must refer to a number'),
+>     ('1 / 0', 'division by zero'),
+>     ('abs(1)', 'Unsupported arithmetic syntax'),
+>     ('{value} + 1', 'Circular config reference'),
+> ]:
+>     try:
+>         _expand_config_references({'text': '8', 'value': {'expr': expression}})
+>     except ValueError as exc:
+>         assert message in str(exc), exc
+>     else:
+>         raise AssertionError(expression)
+>
+> with tempfile.TemporaryDirectory() as work:
+>     work = Path(work)
+>     (work / 'cv2.py').write_text('IMWRITE_TIFF_COMPRESSION = 259\nIMWRITE_TIFF_COMPRESSION_ADOBE_DEFLATE = 8\n')
+>     legacy = subprocess.check_output(['git', 'show', '6aa0758^:config.py'])
+>     (work / 'config.py').write_bytes(legacy)
+>     command = [sys.executable, 'scripts/import-config.py', str(work)]
+>     subprocess.run(command, check=True)
+>     file = work / 'config.toml'
+>     before = file.read_bytes()
+>     subprocess.run(command, check=True)
+>     assert file.read_bytes() == before
+>     raw = tomllib.loads(before.decode())
+>     assert raw['front_cover_page'] == {'expr': '{num_pages} + 1'}
+>     assert raw['fill_white_pages_white_lightness_threshold'] == {'expr': '99.99 / 100'}
+>     file.write_text(before.decode().replace('num_pages = 0', 'num_pages = 200').replace('page_width_mm = 0', 'page_width_mm = 150'))
+>     config = load_config(file)
+>     assert (config.front_cover_page, config.back_cover_page, config.spine_cover_page) == (201, 202, 202)
+>     assert config.unbinded_page_width_back_bottom_mm == 145
+>     assert config.fill_white_pages_white_lightness_threshold == 99.99 / 100
+>     assert len(config.git_repo_mirror_urls) == 7
+> print('Arithmetic, error handling, historical migration, and repeat import passed.')
+> PY
+> git diff --check
+> python3 -m py_compile scripts/import-config.py src/epub_fxl_scanner/shared.py
+> git status --short --untracked-files=no`
+>
+> - Ran `python3 - <<'PY'
+> from pathlib import Path
+> p = Path('scripts/import-config.py')
+> s = p.read_text()
+> s = s.replace('    def recover(node, value):','    def recover(node, value, available):')
+> s = s.replace('''            try:
+>                 result = evaluate_config_expression(expression, config.__getitem__)
+> ''','''            try:
+>                 result = evaluate_config_expression(expression, available.__getitem__)
+> ''')
+> s = s.replace('recover(item, entry) for item, entry in zip(node.elts, value)', 'recover(item, entry, available) for item, entry in zip(node.elts, value)')
+> s = s.replace('recover(None, entry) for entry in value', 'recover(None, entry, available) for entry in value')
+> s = s.replace('recover(nodes.get(key), entry) for key, entry in value.items()', 'recover(nodes.get(key), entry, available) for key, entry in value.items()')
+> s = s.replace('''    return {
+>         name: recover(expressions.get(name), value)
+>         for name, value in config.items()
+>     }
+> ''','''    recovered = {}
+>     for name, value in config.items():
+>         node = expressions.get(name)
+>         # A later assignment may have replaced the value originally used by this formula.
+>         available = {
+>             key: entry for key, entry in config.items()
+>             if key != name and (key not in expressions or node is None
+>                                 or expressions[key].lineno < node.lineno)
+>         }
+>         recovered[name] = recover(node, value, available)
+>     return recovered
+> ''')
+> p.write_text(s)
+> PY
+> git diff --check
+> PYTHONPATH=/nix/store/zbna8ld0al5caf421lrhz1iswqrbs2dh-python3.14-tomlkit-0.15.2/lib/python3.14/site-packages:src python3 - <<'PY'
+> import runpy
+> import tempfile
+> from pathlib import Path
+> with tempfile.TemporaryDirectory() as work:
+>     legacy = Path(work) / 'config.py'
+>     legacy.write_text('num_pages = 10\nfront_cover_page = num_pages + 1\na = 1\nb = a\na = b\n')
+>     preserve = runpy.run_path('scripts/import-config.py')['preserve_templates']
+>     result = preserve(legacy, runpy.run_path(str(legacy)))
+>     assert result['front_cover_page'] == {'expr': '{num_pages} + 1'}
+>     assert result['a'] == {'expr': '{b}'} and result['b'] == 1
+> PY`
+>
+> </details>
+</details>
+
+Added arithmetic expressions to `config.toml` using the proposed syntax:
+
+```toml
+front_cover_page = { expr = "{num_pages} + 1" }
+```
+
+The template now uses formulas for cover pages, book dimensions, unbinding widths, and the white-page threshold. `load_config()` evaluates them before returning the `SimpleNamespace`, so callers still receive ordinary numbers.
+
+The importer preserves supported Python formulas and keeps the evaluated value for more complex expressions. Verified that changing `num_pages` and `page_width_mm` after migration updates the dependent settings, and that circular references and invalid expressions raise clear errors.

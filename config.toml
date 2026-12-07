@@ -28,12 +28,11 @@
 # Book description.
 # """
 
-# Cover pages default to num_pages + 1 and num_pages + 2.
+# Cover pages follow the content pages. The spine shares the back cover page.
 num_pages = 0
-# front_cover_page = 1
-# back_cover_page = 2
-# The spine defaults to the back cover page.
-# spine_cover_page = 2
+front_cover_page = { expr = "{num_pages} + 1" }
+back_cover_page = { expr = "{num_pages} + 2" }
+spine_cover_page = { expr = "{back_cover_page}" }
 spine_width_px = 0
 front_flap_page = 0
 back_flap_page = 0
@@ -46,15 +45,15 @@ page_width_mm = 0
 page_height_mm = 0
 pages_block_depth_mm = 0
 # Override the default softcover allowances if needed.
-# book_width_mm = 0.5
-# book_height_mm = 0
-# book_depth_mm = 0.6
+book_width_mm = { expr = "{page_width_mm} + 0.5" }
+book_height_mm = { expr = "{page_height_mm}" }
+book_depth_mm = { expr = "{pages_block_depth_mm} + 0.6" }
 # Unbinding removes 5 mm by default. Override individual widths when measured.
-# unbinded_page_width_mm = -5
-# unbinded_page_width_front_top_mm = -5
-# unbinded_page_width_front_bottom_mm = -5
-# unbinded_page_width_back_top_mm = -5
-# unbinded_page_width_back_bottom_mm = -5
+unbinded_page_width_mm = { expr = "{page_width_mm} - 5" }
+unbinded_page_width_front_top_mm = { expr = "{unbinded_page_width_mm} + 0" }
+unbinded_page_width_front_bottom_mm = { expr = "{unbinded_page_width_mm} + 0" }
+unbinded_page_width_back_top_mm = { expr = "{unbinded_page_width_mm} + 0" }
+unbinded_page_width_back_bottom_mm = { expr = "{unbinded_page_width_mm} + 0" }
 
 # Text block height runs from the first ascender line to the last baseline.
 text_block_width_mm = 0
@@ -94,7 +93,7 @@ lowthresh = 0.3
 image_viewer = "feh"
 
 fill_white_pages_lightness_file = "0683-lightness.txt"
-fill_white_pages_white_lightness_threshold = 0.9998999999999999 # 99.99%
+fill_white_pages_white_lightness_threshold = { expr = "99.99 / 100" } # 99.99%
 # deskew_lightness_file = "0683-lightness.txt"
 # deskew_white_lightness_threshold = 0.9995
 # deskew_black_lightness_threshold = 0.0005

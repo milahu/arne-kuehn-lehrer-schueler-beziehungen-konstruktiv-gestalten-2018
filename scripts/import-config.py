@@ -3,6 +3,7 @@
 
 import argparse
 import ast
+from copy import deepcopy
 from datetime import date, datetime, time
 import os
 import re
@@ -17,6 +18,10 @@ try:
     import tomlkit
 except ImportError:
     tomlkit = None
+
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from epub_fxl_scanner.shared import evaluate_config_expression
 
 
 # Options used by historical versions of 100-hocr2epub.py.
@@ -91,7 +96,7 @@ def format_value(value, *, inline=False):
             string = '"""\n' + string[3:]
         return tomlkit.value(string.replace("\r", r"\r"))
     if isinstance(value, dict):
-        table = tomlkit.inline_table() if inline else tomlkit.table()
+        table = tomlkit.inline_table() if inline or value.keys() == {"expr"} else tomlkit.table()
         for key, entry in value.items():
             if entry is not None:
                 table[key] = format_value(entry, inline=inline)
@@ -200,13 +205,27 @@ def write_config(path, contents):
     return True
 
 
+class ArithmeticReferences(ast.NodeTransformer):
+    def visit_Name(self, node):
+        return ast.Set(elts=[node])
+
+
 def preserve_templates(source, config):
-    """Recover simple f-strings when they match the evaluated config value."""
+    """Recover supported formulas and f-strings that match the evaluated values."""
 
     def escape(value):
         return re.sub(r"\{([A-Za-z_][A-Za-z0-9_]*)\}", r"{{\1}}", value)
 
-    def recover(node, value):
+    def recover(node, value, available):
+        if type(value) in (int, float) and isinstance(node, (ast.BinOp, ast.UnaryOp, ast.Name)):
+            expression = ast.unparse(ArithmeticReferences().visit(deepcopy(node)))
+            try:
+                result = evaluate_config_expression(expression, available.__getitem__)
+            except ValueError:
+                pass
+            else:
+                if type(result) is type(value) and result == value:
+                    return {"expr": expression}
         if isinstance(node, ast.JoinedStr) and isinstance(value, str):
             template = []
             evaluated = []
@@ -234,8 +253,8 @@ def preserve_templates(source, config):
             return escape(value)
         if isinstance(value, (list, tuple)):
             if isinstance(node, (ast.List, ast.Tuple)) and len(node.elts) == len(value):
-                return [recover(item, entry) for item, entry in zip(node.elts, value)]
-            return [recover(None, entry) for entry in value]
+                return [recover(item, entry, available) for item, entry in zip(node.elts, value)]
+            return [recover(None, entry, available) for entry in value]
         if isinstance(value, dict):
             nodes = {}
             if isinstance(node, ast.Dict):
@@ -243,7 +262,7 @@ def preserve_templates(source, config):
                     key.value: item for key, item in zip(node.keys, node.values)
                     if isinstance(key, ast.Constant)
                 }
-            return {key: recover(nodes.get(key), entry) for key, entry in value.items()}
+            return {key: recover(nodes.get(key), entry, available) for key, entry in value.items()}
         return value
 
     expressions = {}
@@ -258,10 +277,17 @@ def preserve_templates(source, config):
         elif isinstance(statement, ast.AugAssign) and isinstance(statement.target, ast.Name):
             expressions.pop(statement.target.id, None)
 
-    return {
-        name: recover(expressions.get(name), value)
-        for name, value in config.items()
-    }
+    recovered = {}
+    for name, value in config.items():
+        node = expressions.get(name)
+        # A later assignment may have replaced the value originally used by this formula.
+        available = {
+            key: entry for key, entry in config.items()
+            if key != name and (key not in expressions or node is None
+                                or expressions[key].lineno < node.lineno)
+        }
+        recovered[name] = recover(node, value, available)
+    return recovered
 
 
 def import_config(directory):
@@ -282,7 +308,6 @@ def import_config(directory):
         and not isinstance(value, ModuleType)
         and not callable(value)
     }
-    config = preserve_templates(source, config)
     if source.name == "000-config.py":
         # Later historical versions moved the script to bin/.
         for path in (Path("100-hocr2epub.py"), Path("bin/100-hocr2epub.py")):
@@ -305,6 +330,8 @@ def import_config(directory):
                 config["date"] += f"-{int(day):02d}"
     if "extent" not in config and config.get("pages"):
         config["extent"] = f"{config['pages']} pages"
+
+    config = preserve_templates(source, config)
 
     original = {
         field: config.pop(f"original_{field}")

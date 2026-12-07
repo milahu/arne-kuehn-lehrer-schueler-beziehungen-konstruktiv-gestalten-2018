@@ -1,3 +1,5 @@
+import ast
+import operator
 from pathlib import Path
 import runpy
 import tomllib
@@ -59,6 +61,44 @@ def _set_book_metadata_defaults(config):
 _CONFIG_REFERENCE = re.compile(r"\{\{([A-Za-z_][A-Za-z0-9_]*)\}\}|\{([A-Za-z_][A-Za-z0-9_]*)\}")
 
 
+_ARITHMETIC_OPERATORS = {
+    ast.Add: operator.add,
+    ast.Sub: operator.sub,
+    ast.Mult: operator.mul,
+    ast.Div: operator.truediv,
+    ast.FloorDiv: operator.floordiv,
+    ast.Mod: operator.mod,
+}
+
+
+def evaluate_config_expression(expression, resolve):
+    """Evaluate numeric arithmetic with braced config references."""
+    def evaluate(node):
+        if isinstance(node, ast.Constant) and type(node.value) in (int, float):
+            return node.value
+        if isinstance(node, ast.Set) and len(node.elts) == 1 and isinstance(node.elts[0], ast.Name):
+            name = node.elts[0].id
+            value = resolve(name)
+            if type(value) not in (int, float):
+                raise ValueError(f"{{{name}}} must refer to a number")
+            return value
+        if isinstance(node, ast.BinOp) and type(node.op) in _ARITHMETIC_OPERATORS:
+            return _ARITHMETIC_OPERATORS[type(node.op)](evaluate(node.left), evaluate(node.right))
+        if isinstance(node, ast.UnaryOp):
+            if isinstance(node.op, ast.UAdd):
+                return +evaluate(node.operand)
+            if isinstance(node.op, ast.USub):
+                return -evaluate(node.operand)
+        raise ValueError(f"Unsupported arithmetic syntax: {ast.unparse(node)}")
+
+    try:
+        return evaluate(ast.parse(expression.strip(), mode="eval").body)
+    except KeyError as exc:
+        raise ValueError(f"Unknown config reference {{{exc.args[0]}}}") from exc
+    except (SyntaxError, ArithmeticError) as exc:
+        raise ValueError(f"Invalid arithmetic expression {expression!r}: {exc}") from exc
+
+
 def _expand_config_references(values):
     resolved = {}
     pending = []
@@ -70,9 +110,11 @@ def _expand_config_references(values):
             chain = " -> ".join([*pending, name])
             raise ValueError(f"Circular config reference: {chain}")
         pending.append(name)
-        resolved[name] = expand(values[name])
-        pending.pop()
-        return resolved[name]
+        try:
+            resolved[name] = expand(values[name])
+            return resolved[name]
+        finally:
+            pending.pop()
 
     def substitute(match):
         escaped, name = match.groups()
@@ -91,6 +133,14 @@ def _expand_config_references(values):
         if isinstance(value, list):
             return [expand(item) for item in value]
         if isinstance(value, dict):
+            if value.keys() == {"expr"}:
+                expression = value["expr"]
+                if not isinstance(expression, str):
+                    raise ValueError(f"Config expression in {pending[-1]} must be a string")
+                try:
+                    return evaluate_config_expression(expression, resolve)
+                except ValueError as exc:
+                    raise ValueError(f"Config expression in {pending[-1]}: {exc}") from exc
             return {key: expand(item) for key, item in value.items()}
         return value
 
@@ -974,11 +1024,6 @@ def filename_of_page(page_num, config, extension=None) -> str:
 # parse old bash configs
 # 030-measure-page-size.txt
 # 050-measure-crop-size.txt
-
-import ast
-import operator
-import re
-from types import SimpleNamespace
 
 def load_bash_config(config_path, base_config=None):
 
