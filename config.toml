@@ -125,6 +125,8 @@ git_repo_mirror_urls = [
     "http://gdatura24gtdy23lxd7ht3xzx6mi7mdlkabpvuefhrjn4t5jduviw5ad.onion/{github_repo_owner}/{github_repo_name}",
 ]
 
+upstream_repo_url = "https://github.com/milahu/epub-fxl-scanner"
+
 # Original edition. Uncomment the table header and the fields that apply.
 # [original]
 # language = "en"
