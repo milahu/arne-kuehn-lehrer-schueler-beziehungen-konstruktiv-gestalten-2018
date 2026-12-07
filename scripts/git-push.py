@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import argparse
 import os
 from pathlib import Path
 import re
@@ -161,10 +162,14 @@ def probe(url, proxy):
     )
 
 
-def push(remote, proxy):
-    print(f"> git push {remote} --force", flush=True)
+def push(remote, proxy, force):
+    push_args = ["push"]
+    if force:
+        push_args.append("--force")
+    push_args.extend(("--", remote))
+    print(f"> git {' '.join(push_args)}", flush=True)
     options = ["-c", f"remote.{remote}.proxy={proxy}"] if proxy else []
-    result = git(*options, "push", "--force", "--", remote)
+    result = git(*options, *push_args)
     if result.stdout:
         print(redact(result.stdout), end="", flush=True)
     if result.stderr:
@@ -173,19 +178,30 @@ def push(remote, proxy):
 
 
 def main():
+    parser = argparse.ArgumentParser(description="Push to Git remotes.")
+    parser.add_argument(
+        "remote", nargs="?", help="remote to push to (default: all except upstream)",
+    )
+    parser.add_argument("-f", "--force", action="store_true", help="force the push")
+    args = parser.parse_args()
+
     errors = []
     remotes = []
     pushed = created = skipped = failed = 0
-    result = git("remote")
-    if result.returncode:
-        errors.append(git_error(result))
-        failed += 1
+    if args.remote is None:
+        result = git("remote")
+        if result.returncode:
+            errors.append(git_error(result))
+            failed += 1
+        remote_names = result.stdout.splitlines()
+    else:
+        remote_names = [args.remote]
 
-    for remote in result.stdout.splitlines():
-        if remote == "upstream":
+    for remote in remote_names:
+        if args.remote is None and remote == "upstream":
             skipped += 1
             continue
-        result = git("remote", "get-url", "--push", "--all", remote)
+        result = git("remote", "get-url", "--push", "--all", "--", remote)
         if result.returncode:
             errors.append(f"{remote}: {git_error(result)}")
             failed += 1
@@ -210,7 +226,7 @@ def main():
             and len(url.path.strip("/").split("/")) >= 2
             and probe(url, proxy)
         ]
-        result = push(remote, proxy)
+        result = push(remote, proxy, args.force)
         creation_errors = []
         if result.returncode and candidates and (
             MISSING.search(result.stderr) or AUTH_REQUIRED.search(result.stderr)
@@ -228,7 +244,7 @@ def main():
             if len(creation_errors) < len(candidates) or any(
                 error.endswith(("HTTP 409", "HTTP 422")) for error in creation_errors
             ):
-                result = push(remote, proxy)
+                result = push(remote, proxy, args.force)
 
         if result.returncode:
             failed += 1
