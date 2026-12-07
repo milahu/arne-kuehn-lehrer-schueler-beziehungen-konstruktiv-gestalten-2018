@@ -28,10 +28,20 @@ def main():
         host = urlparse(url).hostname
         name = remote_names.get(host, host)
         if name in remotes:
-            subprocess.run(["git", "remote", "set-url", name, url], check=True)
+            current_urls = subprocess.run(
+                ["git", "config", "--null", "--get-all", f"remote.{name}.url"],
+                stdout=subprocess.PIPE,
+                text=True,
+            )
+            if current_urls.returncode != 1:
+                current_urls.check_returncode()
+            if current_urls.stdout.split("\0", 1)[0] != url:
+                subprocess.run(["git", "remote", "set-url", name, url], check=True)
+                print(f"Updated remote {name}: {url}")
         else:
             subprocess.run(["git", "remote", "add", name, url], check=True)
             remotes.append(name)
+            print(f"Added remote {name}: {url}")
 
         if host.endswith(".onion"):
             subprocess.run([
