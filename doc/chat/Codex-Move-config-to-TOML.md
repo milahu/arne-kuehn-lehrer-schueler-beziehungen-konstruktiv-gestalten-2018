@@ -1017,3 +1017,371 @@ I’d keep TOML for this repo. The URL settings now live explicitly in `config.t
 `load_config()` expands `{name}` references in strings, including strings inside arrays and tables. References can chain, cycles raise an error, and `{{name}}` produces a literal `{name}`. The importer preserves simple Python f-strings as templates and imports more complex expressions as their evaluated values.
 
 I verified that importing the historical `config.py` preserves all seven mirror templates and that changing the owner and repo name updates every URL. Nix would make sense if the config eventually needs conditionals or reusable functions. For substitution alone, TOML keeps the file easier to edit and the expansion rules small.
+
+> scripts/import-config.py works, but produces ugly config.toml files (machine-readable, but hard to read for humans)
+> ideally scripts/import-config.py should update the existing config.toml with a minmal diff (keep comments and empty lines, keep the original line positions of config items, use triple-quote strings for multiline strings)
+
+<details><summary>2 previous messages</summary>
+
+> I’ll make the importer patch the existing TOML in place, preserving comments, blank lines, and key order, and formatting multiline strings with triple quotes.
+>
+> <details><summary>Ran 12 commands</summary>
+>
+> - Ran `cat scripts/import-config.py; tail -45 readme.md; python3 -c 'import importlib.util; print(importlib.util.find_spec("tomlkit"))'; git status --short --untracked-files=no`
+> - Ran `ls; rg -n 'import-config|python3.withPackages|\[original\]' readme.md config.toml shell.nix; command -v nix; python3 -m pip cache list; rg --files /usr/lib /usr/share /opt -g '*tomlkit*' 2>/dev/null | head`
+> - Ran `ls -d /nix/store/*tomlkit* 2>/dev/null; cat config.toml; ls doc | head; git status --short | head -15`
+> - Ran `TOMLKIT_DIR=/nix/store/p7vl56ywg6j1a9py4ivlwgb13nvbrd0v-python3.13-tomlkit-0.14.0/lib/python3.13/site-packages/tomlkit
+> rg -n 'def (string|__setitem__|multiline|body|add|__setitem__|trivia|_insert_at)' "$TOMLKIT_DIR"
+> python3 --version; git log -4 --oneline; rg -n 'import-config' --glob '*.md' --glob '!doc/chat/**'`
+> - Ran `TOMLKIT_DIR=/nix/store/p7vl56ywg6j1a9py4ivlwgb13nvbrd0v-python3.13-tomlkit-0.14.0/lib/python3.13/site-packages/tomlkit
+> sed -n '125,175p' "$TOMLKIT_DIR/api.py"; sed -n '655,744p' "$TOMLKIT_DIR/container.py"; sed -n '1335,1369p' "$TOMLKIT_DIR/items.py"; rg -n 'config.toml|template' scripts/git-merge-upstream.py`
+> - Ran `TOMLKIT_DIR=/nix/store/zbna8ld0al5caf421lrhz1iswqrbs2dh-python3.14-tomlkit-0.15.2/lib/python3.14/site-packages
+> PYTHONPATH="$TOMLKIT_DIR" python3 - <<'PY'
+> import tomlkit as t, tomllib
+> for s in ('one\ntwo', '\nstart\nend\n', 'one\n"""\nclose\\\nnext', 'one\r\ntwo'):
+>     x=t.string(s,multiline=True)
+>     rep='x = '+x.as_string()
+>     print(repr(rep), tomllib.loads(rep)['x']==s)
+> d=t.parse('a = [\n  "x", # one\n  "y", # two\n]\n# yes\n\n[b]\nc=3\n')
+> d['a'][0]='X'
+> d['a'].append('z')
+> print(t.dumps(d))
+> d['b']['new']=5
+> print(t.dumps(d))
+> PY`
+> - Ran `python3 - <<'PY'
+> from pathlib import Path
+> p = Path('scripts/import-config.py')
+> s = p.read_text().replace('import json\n', '').replace('import sys\n','import sys\nimport tempfile\n')
+> a = s.index('def toml_value(')
+> b = s.index('def preserve_templates(', a)
+> s = s[:a] + '''def format_value(value, *, inline=False):
+>     if isinstance(value, str) and "\\n" in value:
+>         string = tomlkit.string(value, multiline=True).as_string()
+>         # TOML trims the first newline and normalizes literal CRLF.
+>         if not string.startswith('"""\\n'):
+>             string = '"""\\n' + string[3:]
+>         return tomlkit.value(string.replace("\\r", r"\\r"))
+>     if isinstance(value, dict):
+>         table = tomlkit.inline_table() if inline else tomlkit.table()
+>         for key, entry in value.items():
+>             if entry is not None:
+>                 table[key] = format_value(entry, inline=inline)
+>         return table
+>     if isinstance(value, (tuple, list, range)):
+>         array = tomlkit.array()
+>         for entry in value:
+>             array.append(format_value(entry, inline=True))
+>         if not inline and any(isinstance(entry, dict) for entry in value):
+>             array.multiline(True)
+>         return array
+>     if isinstance(value, os.PathLike):
+>         value = os.fspath(value)
+>     return tomlkit.item(value)
+>
+>
+> def update_table(table, incoming):
+>     for key, value in incoming.items():
+>         current = table.get(key)
+>         try:
+>             if isinstance(current, (tomlkit.items.Table, tomlkit.items.InlineTable)) and isinstance(value, dict):
+>                 update_table(current, value)
+>             elif isinstance(current, tomlkit.items.Array) and isinstance(value, (tuple, list, range)):
+>                 update_array(current, value)
+>             else:
+>                 replacement = format_value(value, inline=current is not None or isinstance(table, tomlkit.items.InlineTable))
+>                 if not same_value(current, replacement):
+>                     table[key] = replacement
+>         except (TypeError, ValueError) as exc:
+>             raise ValueError(f"{key}: {exc}") from exc
+>
+>
+> def same_value(current, replacement):
+>     if isinstance(current, tomlkit.items.Item):
+>         current = current.unwrap()
+>     replacement = replacement.unwrap()
+>     return type(current) is type(replacement) and current == replacement
+>
+>
+> def update_array(array, values):
+>     for index, value in enumerate(values):
+>         replacement = format_value(value, inline=True)
+>         if index == len(array):
+>             array.append(replacement)
+>         elif isinstance(array[index], tomlkit.items.InlineTable) and isinstance(value, dict):
+>             update_table(array[index], value)
+>         elif not same_value(array[index], replacement):
+>             array[index] = replacement
+>     del array[len(values):]
+>
+>
+> def use_commented_slots(contents, incoming):
+>     """Place new settings beside matching commented examples when possible."""
+>     existing = tomllib.loads(contents)
+>     for key, value in incoming.items():
+>         if key in existing or not re.fullmatch(r"[A-Za-z0-9_-]+", key):
+>             continue
+>         slot = rf"{re.escape(key)}[ \\t]*=" if not isinstance(value, dict) or key != "original" else rf"\\[{key}\\]"
+>         match = re.search(rf"^[ \\t]*#[ \\t]*{slot}", contents, re.MULTILINE)
+>         if match is None:
+>             continue
+>         addition = tomlkit.document()
+>         addition[key] = format_value(value, inline=key != "original")
+>         candidate = contents[:match.start()] + tomlkit.dumps(addition) + contents[match.start():]
+>         try:
+>             parsed = tomllib.loads(candidate)
+>         except tomllib.TOMLDecodeError:
+>             continue
+>         # The matching comment may be inside a table or a multiline string.
+>         if key in parsed and {name: item for name, item in parsed.items() if name != key} == existing:
+>             contents = candidate
+>             existing = parsed
+>     return contents
+>
+>
+> def render_config(contents, incoming):
+>     # Preserve CRLF files while letting the TOML writer work with its native LF.
+>     newline = "\\r\\n" if "\\r\\n" in contents and "\\n" not in contents.replace("\\r\\n", "") else "\\n"
+>     if newline == "\\r\\n":
+>         contents = contents.replace("\\r\\n", "\\n")
+>     document = tomlkit.parse(use_commented_slots(contents, incoming))
+>     update_table(document, incoming)
+>     return tomlkit.dumps(document).replace("\\n", newline)
+>
+>
+> def write_config(path, contents):
+>     existing = path.read_bytes() if path.exists() else None
+>     data = contents.encode("utf-8")
+>     if existing == data:
+>         return False
+>
+>     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as file:
+>         temporary = Path(file.name)
+>         try:
+>             with file:
+>                 file.write(data)
+>             if existing is not None:
+>                 temporary.chmod(path.stat().st_mode & 0o777)
+>             temporary.replace(path)
+>         finally:
+>             temporary.unlink(missing_ok=True)
+>     return True
+>
+>
+> ''' + s[b:]
+> a = s.index('    lines = []\n    for key, value in config.items():')
+> b = s.index('    except (OSError', a)
+> s = s[:a] + '''    return config
+>
+>
+> def main():
+>     parser = argparse.ArgumentParser(description=__doc__)
+>     parser.add_argument("directory", nargs="?", type=Path, default=Path.cwd())
+>     parser.add_argument("-o", "--output", type=Path, default=Path("config.toml"),
+>                         help="output path relative to the checkout (default: config.toml)")
+>     args = parser.parse_args()
+>     directory = args.directory.resolve()
+>     template = Path(__file__).resolve().parents[1] / "config.toml"
+>     try:
+>         os.chdir(directory)
+>         output = args.output.resolve()
+>         base = next((path for path in (output, Path("config.toml"), template) if path.is_file()), None)
+>         contents = base.read_bytes().decode("utf-8") if base is not None else ""
+>         contents = render_config(contents, import_config(directory))
+>         tomllib.loads(contents)
+>         changed = write_config(output, contents)
+> ''' + s[b:]
+> s = s.replace('    print(f"Wrote {args.output.resolve()}")', '    print(f"{\'Wrote\' if changed else \'Already up to date\'} {output}")')
+> s = s.replace('    directory = args.directory.resolve()', '''    try:
+>         import tomlkit
+>     except ImportError:
+>         parser.exit(1, "import-config.py requires tomlkit. Use nix-shell or install tomlkit.\\n")
+>     directory = args.directory.resolve()''')
+> # Keep the serializer imports available to its helpers.
+> s = s.replace('    try:\n        import tomlkit', '    global tomlkit\n    try:\n        import tomlkit')
+> p.write_text(s)
+> p = Path('shell.nix')
+> s = p.read_text().replace('      pillow\n','      tomlkit\n      pillow\n')
+> p.write_text(s)
+> PY
+> python3 -m py_compile scripts/import-config.py`
+> - Ran `TOMLKIT_DIR=/nix/store/zbna8ld0al5caf421lrhz1iswqrbs2dh-python3.14-tomlkit-0.15.2/lib/python3.14/site-packages
+> PYTHONPATH="$TOMLKIT_DIR" python3 - <<'PY'
+> import os
+> from pathlib import Path
+> import subprocess
+> import sys
+> import tempfile
+> import tomllib
+>
+> repo = Path.cwd()
+> with tempfile.TemporaryDirectory() as tmp:
+>     work = Path(tmp)
+>     (work / 'config.toml').write_bytes((repo / 'config.toml').read_bytes())
+>     (work / 'config.py').write_text('''title = "Title"
+> author = [{"name": "A", "url": "https://a.org"}, {"name": "B"}]
+> description = 'Line 1\\nLine 2\\r\\n"""'
+> original = {"title": "Original", "date": 2020}
+> cv2_imwrite_params = [259, 8]
+>  github_repo_owner = "alice"
+> '''.replace('\n github','\ngithub'))
+>     args = [sys.executable, 'scripts/import-config.py', tmp]
+>     subprocess.run(args, check=True)
+>     file = work / 'config.toml'
+>     contents = file.read_text()
+>     print(subprocess.run(['diff', '-u', 'config.toml', str(file)], capture_output=True, text=True).stdout)
+>     data = tomllib.loads(contents)
+>     assert data['original']['title'] == 'Original'
+>     assert data['description'] == 'Line 1\nLine 2\r\n"""'
+>     assert 'description = """\nLine 1' in contents
+>     assert contents.index('title = "Title"') < contents.index('num_pages =')
+>     subprocess.run(args, check=True)
+>     assert contents == file.read_text()
+> PY`
+> - Ran `TOMLKIT_DIR=/nix/store/zbna8ld0al5caf421lrhz1iswqrbs2dh-python3.14-tomlkit-0.15.2/lib/python3.14/site-packages
+> PYTHONPATH="$TOMLKIT_DIR" python3 - <<'PY'
+> import tomlkit as t
+> for n in (0,1,2):
+>  d=t.parse('a = [\n  "x", # one\n  "y", # two\n]\n')
+>  del d['a'][n:]
+>  print(n,repr(t.dumps(d)))
+> PY
+> git diff --stat`
+> - Ran ````python3 - <<'PY'
+> from pathlib import Path
+> p = Path('scripts/import-config.py')
+> s = p.read_text()
+> s = s.replace('from types import ModuleType\n','''from types import ModuleType
+>
+> try:
+>     import tomlkit
+> except ImportError:
+>     tomlkit = None
+> ''')
+> s = s.replace('''                replacement = format_value(value, inline=current is not None or isinstance(table, tomlkit.items.InlineTable))''','''                inline = isinstance(table, tomlkit.items.InlineTable) or (
+>                     isinstance(value, dict) and key in table
+>                 )
+>                 replacement = format_value(value, inline=inline)''')
+> s = s.replace('''        slot = rf"{re.escape(key)}[ \\t]*=" if not isinstance(value, dict) or key != "original" else rf"\\[{key}\\]"
+> ''','''        original_table = key == "original" and isinstance(value, dict)
+>         slot = r"\\[original\\]" if original_table else rf"{key}[ \\t]*="
+> ''')
+> s = s.replace('''        addition[key] = format_value(value, inline=key != "original")''','''        addition[key] = format_value(value, inline=isinstance(value, dict) and not original_table)''')
+> s = s.replace('''    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as file:
+>         temporary = Path(file.name)
+>         try:
+>             with file:
+>                 file.write(data)
+>             if existing is not None:
+>                 temporary.chmod(path.stat().st_mode & 0o777)
+>             temporary.replace(path)
+>         finally:
+>             temporary.unlink(missing_ok=True)
+> ''','''    file = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
+>     temporary = Path(file.name)
+>     try:
+>         with file:
+>             file.write(data)
+>         if existing is not None:
+>             temporary.chmod(path.stat().st_mode & 0o777)
+>         temporary.replace(path)
+>     finally:
+>         temporary.unlink(missing_ok=True)
+> ''')
+> s = s.replace('''    global tomlkit
+>     try:
+>         import tomlkit
+>     except ImportError:
+> ''','''    if tomlkit is None:
+> ''')
+> s = s.replace('except (OSError, ValueError, ImportError, SyntaxError) as exc:', 'except (OSError, TypeError, ValueError, ImportError, SyntaxError, tomlkit.exceptions.TOMLKitError) as exc:')
+> p.write_text(s)
+> p = Path('readme.md')
+> s = p.read_text()
+> i = s.index('## epub readers')
+> s = s[:i] + '''## Migrating book configuration
+>
+> Run the importer from the Nix shell, or with Python 3.11 or later and `tomlkit` installed.
+>
+> ```sh
+> python3 scripts/import-config.py /path/to/downstream-checkout
+> ```
+>
+> The importer executes the checkout's legacy Python config, so use it with trusted
+> files. It updates `config.toml` in place and leaves the legacy files in place. If
+> `config.toml` is missing, it starts with the repository template. Use
+> `--output imported-config.toml` to review the changes in a separate file.
+>
+> ''' + s[i:]
+> p.write_text(s)
+> PY
+> git diff --check
+> TOMLKIT_DIR=/nix/store/zbna8ld0al5caf421lrhz1iswqrbs2dh-python3.14-tomlkit-0.15.2/lib/python3.14/site-packages
+> PYTHONPATH="$TOMLKIT_DIR" python3 - <<'PY'
+> from pathlib import Path
+> import runpy
+> import subprocess
+> import sys
+> import tempfile
+> import tomllib
+> render = runpy.run_path('scripts/import-config.py')['render_config']
+> current = '# intro\r\n\r\ntitle  =  "old"  # title comment\r\nlinks = [\r\n  "old", # first link\r\n  "keep",\r\n]\r\n\r\n[original]\r\n# original comment\r\ntitle = "old"\r\nother = true\r\n'
+> updated = render(current, {'title': 'new', 'links': ['new', 'keep'], 'original': {'title': 'Original'}})
+> assert updated == current.replace('"old"  # title', '"new"  # title').replace('"old", # first', '"new", # first').replace('title = "old"', 'title = "Original"'), repr(updated)
+> assert updated == render(updated, {'title': 'new', 'links': ['new', 'keep'], 'original': {'title': 'Original'}})
+> assert tomllib.loads(render('text = """\n# author = ""\n"""\n', {'author': ['A']})) == {'text': '# author = ""\n', 'author': ['A']}
+> for value in ['one\ntwo', '\n\nstart\nend\n', 'one\n"""\nlast\\\nnext', 'one\r\ntwo', '\r\nstart', 'one\n\ttwo']:
+>     new = render('# description = ""\n', {'description': value})
+>     assert 'description = """\n' in new and tomllib.loads(new)['description'] == value, repr(new)
+> with tempfile.TemporaryDirectory() as work:
+>     work = Path(work)
+>     (work / 'config.py').write_text('title = "New"\nauthor = [{"name": "A"}, {"name": "B"}]\n')
+>     args = [sys.executable, 'scripts/import-config.py', str(work)]
+>     subprocess.run(args, check=True)
+>     target = work / 'config.toml'
+>     before = target.read_bytes()
+>     assert b'author = [\n' in before and b'# Book metadata.' in before
+>     subprocess.run([*args, '-o', 'preview.toml'], check=True)
+>     assert (work / 'preview.toml').read_bytes() == before
+>     subprocess.run(args, check=True)
+>     assert target.read_bytes() == before
+>     target.write_text('broken = [\n')
+>     assert subprocess.run(args, capture_output=True).returncode == 1
+>     assert target.read_text() == 'broken = [\n'
+> print('Formatting, template fallback, preview, idempotency, and invalid-file checks passed.')
+> PY
+> python3 -m py_compile scripts/import-config.py````
+> - Ran `TOMLKIT_DIR=/nix/store/zbna8ld0al5caf421lrhz1iswqrbs2dh-python3.14-tomlkit-0.15.2/lib/python3.14/site-packages/tomlkit
+> sed -n '1950,2025p' "$TOMLKIT_DIR/items.py"; git diff --stat; git status --short --untracked-files=no`
+> - Ran `TOMLKIT_DIR=/nix/store/zbna8ld0al5caf421lrhz1iswqrbs2dh-python3.14-tomlkit-0.15.2/lib/python3.14/site-packages
+> PYTHONPATH="$TOMLKIT_DIR:src" python3 - <<'PY'
+> from pathlib import Path
+> import subprocess
+> import sys
+> import tempfile
+> from epub_fxl_scanner.shared import load_config
+> with tempfile.TemporaryDirectory() as work:
+>     work = Path(work)
+>     (work / 'cv2.py').write_text('IMWRITE_TIFF_COMPRESSION = 259\nIMWRITE_TIFF_COMPRESSION_ADOBE_DEFLATE = 8\n')
+>     for ref, script in [('f76191d', '100-hocr2epub.py'), ('afc1a08^', 'bin/100-hocr2epub.py')]:
+>         (work / '000-config.py').write_bytes(subprocess.check_output(['git', 'show', f'{ref}:000-config.py']))
+>         hocr = work / script
+>         hocr.parent.mkdir(exist_ok=True)
+>         hocr.write_bytes(subprocess.check_output(['git', 'show', f'{ref}:{script}']))
+>         subprocess.run([sys.executable, 'scripts/import-config.py', str(work)], check=True)
+>         config = load_config(work / 'config.toml')
+>         assert config.language == 'de' and config.isbn == '0000000000000'
+>         hocr.unlink()
+>         (work / 'config.toml').unlink()
+> print('Historical imports still load successfully.')
+> PY
+> git diff --check`
+>
+> </details>
+</details>
+
+`scripts/import-config.py` now updates `config.toml` in place. It keeps existing keys in order, preserves comments and blank lines around edited settings, and writes multiline text with triple quotes. New settings go next to matching commented examples when possible.
+
+If the checkout has no `config.toml`, the importer starts from the repository template. Use `--output imported-config.toml` to preview changes in a separate file. The importer uses `tomlkit`, which is now included in `shell.nix`.
+
+Verified that both historical layouts still import, an invalid destination stays untouched, and running the same import twice produces no further changes.

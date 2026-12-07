@@ -39,6 +39,7 @@ mkShell {
     # prettier
 
     (python3.withPackages (pp: with pp; [
+      tomlkit
       pillow
       numpy
       opencv4

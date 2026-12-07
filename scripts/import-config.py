@@ -4,14 +4,19 @@
 import argparse
 import ast
 from datetime import date, datetime, time
-import json
 import os
 import re
 from pathlib import Path
 import runpy
 import sys
+import tempfile
 import tomllib
 from types import ModuleType
+
+try:
+    import tomlkit
+except ImportError:
+    tomlkit = None
 
 
 # Options used by historical versions of 100-hocr2epub.py.
@@ -78,29 +83,121 @@ def read_hocr_options(path, config):
     }
 
 
-def toml_value(value):
-    if isinstance(value, str):
-        return json.dumps(value, ensure_ascii=False).replace("\x7f", r"\u007f")
-    if isinstance(value, bool):
-        return str(value).lower()
-    if isinstance(value, (int, float)):
-        return str(value)
-    if isinstance(value, (datetime, date, time)):
-        return value.isoformat()
-    if isinstance(value, os.PathLike):
-        return toml_value(os.fspath(value))
-    if isinstance(value, (tuple, list, range)):
-        return "[" + ", ".join(map(toml_value, value)) + "]"
+def format_value(value, *, inline=False):
+    if isinstance(value, str) and "\n" in value:
+        string = tomlkit.string(value, multiline=True).as_string()
+        # TOML trims the first newline and normalizes literal CRLF.
+        if not string.startswith('"""\n'):
+            string = '"""\n' + string[3:]
+        return tomlkit.value(string.replace("\r", r"\r"))
     if isinstance(value, dict):
-        entries = (
-            f"{toml_value(key)} = {toml_value(item)}"
-            for key, item in value.items()
-            if isinstance(key, str) and item is not None
-        )
-        if any(not isinstance(key, str) for key in value):
-            raise TypeError("TOML table keys must be strings")
-        return "{ " + ", ".join(entries) + " }"
-    raise TypeError(f"unsupported TOML value {value!r} ({type(value).__name__})")
+        table = tomlkit.inline_table() if inline else tomlkit.table()
+        for key, entry in value.items():
+            if entry is not None:
+                table[key] = format_value(entry, inline=inline)
+        return table
+    if isinstance(value, (tuple, list, range)):
+        array = tomlkit.array()
+        for entry in value:
+            array.append(format_value(entry, inline=True))
+        if not inline and any(isinstance(entry, dict) for entry in value):
+            array.multiline(True)
+        return array
+    if isinstance(value, os.PathLike):
+        value = os.fspath(value)
+    return tomlkit.item(value)
+
+
+def update_table(table, incoming):
+    for key, value in incoming.items():
+        current = table.get(key)
+        try:
+            if isinstance(current, (tomlkit.items.Table, tomlkit.items.InlineTable)) and isinstance(value, dict):
+                update_table(current, value)
+            elif isinstance(current, tomlkit.items.Array) and isinstance(value, (tuple, list, range)):
+                update_array(current, value)
+            else:
+                inline = isinstance(table, tomlkit.items.InlineTable) or (
+                    isinstance(value, dict) and key in table
+                )
+                replacement = format_value(value, inline=inline)
+                if not same_value(current, replacement):
+                    table[key] = replacement
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"{key}: {exc}") from exc
+
+
+def same_value(current, replacement):
+    if isinstance(current, tomlkit.items.Item):
+        current = current.unwrap()
+    replacement = replacement.unwrap()
+    return type(current) is type(replacement) and current == replacement
+
+
+def update_array(array, values):
+    for index, value in enumerate(values):
+        replacement = format_value(value, inline=True)
+        if index == len(array):
+            array.append(replacement)
+        elif isinstance(array[index], tomlkit.items.InlineTable) and isinstance(value, dict):
+            update_table(array[index], value)
+        elif not same_value(array[index], replacement):
+            array[index] = replacement
+    del array[len(values):]
+
+
+def use_commented_slots(contents, incoming):
+    """Place new settings beside matching commented examples when possible."""
+    existing = tomllib.loads(contents)
+    for key, value in incoming.items():
+        if key in existing or not re.fullmatch(r"[A-Za-z0-9_-]+", key):
+            continue
+        original_table = key == "original" and isinstance(value, dict)
+        slot = r"\[original\]" if original_table else rf"{key}[ \t]*="
+        match = re.search(rf"^[ \t]*#[ \t]*{slot}", contents, re.MULTILINE)
+        if match is None:
+            continue
+        addition = tomlkit.document()
+        addition[key] = format_value(value, inline=isinstance(value, dict) and not original_table)
+        candidate = contents[:match.start()] + tomlkit.dumps(addition) + contents[match.start():]
+        try:
+            parsed = tomllib.loads(candidate)
+        except tomllib.TOMLDecodeError:
+            continue
+        # The matching comment may be inside a table or a multiline string.
+        if key in parsed and {name: item for name, item in parsed.items() if name != key} == existing:
+            contents = candidate
+            existing = parsed
+    return contents
+
+
+def render_config(contents, incoming):
+    # Preserve CRLF files while letting the TOML writer work with its native LF.
+    newline = "\r\n" if "\r\n" in contents and "\n" not in contents.replace("\r\n", "") else "\n"
+    if newline == "\r\n":
+        contents = contents.replace("\r\n", "\n")
+    document = tomlkit.parse(use_commented_slots(contents, incoming))
+    update_table(document, incoming)
+    return tomlkit.dumps(document).replace("\n", newline)
+
+
+def write_config(path, contents):
+    existing = path.read_bytes() if path.exists() else None
+    data = contents.encode("utf-8")
+    if existing == data:
+        return False
+
+    file = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
+    temporary = Path(file.name)
+    try:
+        with file:
+            file.write(data)
+        if existing is not None:
+            temporary.chmod(path.stat().st_mode & 0o777)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return True
 
 
 def preserve_templates(source, config):
@@ -217,13 +314,7 @@ def import_config(directory):
     if original:
         config["original"] = original | config.get("original", {})
 
-    lines = []
-    for key, value in config.items():
-        try:
-            lines.append(f"{key} = {toml_value(value)}")
-        except TypeError as exc:
-            raise ValueError(f"{source}: {key}: {exc}") from exc
-    return "\n".join(lines) + "\n"
+    return config
 
 
 def main():
@@ -232,18 +323,21 @@ def main():
     parser.add_argument("-o", "--output", type=Path, default=Path("config.toml"),
                         help="output path relative to the checkout (default: config.toml)")
     args = parser.parse_args()
+    if tomlkit is None:
+        parser.exit(1, "import-config.py requires tomlkit. Use nix-shell or install tomlkit.\n")
     directory = args.directory.resolve()
+    template = Path(__file__).resolve().parents[1] / "config.toml"
     try:
         os.chdir(directory)
-        if args.output.exists():
-            raise FileExistsError(f"{args.output} already exists. Choose another --output path.")
-        contents = import_config(directory)
+        output = args.output.resolve()
+        base = next((path for path in (output, Path("config.toml"), template) if path.is_file()), None)
+        contents = base.read_bytes().decode("utf-8") if base is not None else ""
+        contents = render_config(contents, import_config(directory))
         tomllib.loads(contents)
-        with args.output.open("x", encoding="utf-8") as file:
-            file.write(contents)
-    except (OSError, ValueError, ImportError, SyntaxError) as exc:
+        changed = write_config(output, contents)
+    except (OSError, TypeError, ValueError, ImportError, SyntaxError, tomlkit.exceptions.TOMLKitError) as exc:
         parser.exit(1, f"{parser.prog}: {exc}\n")
-    print(f"Wrote {args.output.resolve()}")
+    print(f"{'Wrote' if changed else 'Already up to date'} {output}")
 
 
 if __name__ == "__main__":
