@@ -56,25 +56,13 @@ def main():
         sys.exit(1)
     '''
 
-    # Add the upstream remote if it doesn't already exist.
-    result = run_git(
-        "remote",
-        "show",
-        "upstream",
-        check=False,
-        capture_output=True,
-    )
-
-    if result.returncode != 0:
-        run_git("remote", "add", "upstream", UPSTREAM_URL)
-
     # Fetch upstream main.
-    run_git("fetch", "upstream", "main")
+    run_git("fetch", UPSTREAM_URL, "main:remotes/upstream/main")
 
-    # Merge upstream/main.
+    # Merge remotes/upstream/main.
     run_git(
         "merge",
-        "upstream/main",
+        "remotes/upstream/main",
         "-m",
         f"merge the main branch of {UPSTREAM_URL}",
     )
