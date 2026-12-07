@@ -51,6 +51,7 @@ mkShell {
       scikit-image # skimage
       nur.repos.milahu.python3.pkgs.doxapy
       requests
+      pysocks
       tqdm
       pyside6
     ]))

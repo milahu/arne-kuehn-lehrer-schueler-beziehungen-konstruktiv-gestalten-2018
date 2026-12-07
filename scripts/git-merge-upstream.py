@@ -3,8 +3,12 @@
 import argparse
 import subprocess
 import sys
+from pathlib import Path
 
-UPSTREAM_URL = "https://github.com/milahu/epub-fxl-scanner"
+repo_root = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(repo_root / "src"))
+
+from epub_fxl_scanner.shared import load_config
 
 
 def run_git(*args, check=True, capture_output=False):
@@ -45,38 +49,34 @@ def main():
     )
     args = parser.parse_args()
 
+    config_path = Path("config.toml")
+    if not config_path.is_file():
+        config_path = repo_root / config_path
+    config = load_config(config_path)
+    upstream_repo_url = getattr(config, "upstream_repo_url", None)
+    if not upstream_repo_url:
+        raise SystemExit(f"Set upstream_repo_url in {config_path}.")
+
     origin_url = get_origin_url()
 
     r'''
-    if origin_url == UPSTREAM_URL and not args.force:
+    if origin_url == upstream_repo_url and not args.force:
         print(
-            f"error: this is not a fork of {UPSTREAM_URL}",
+            f"error: this is not a fork of {upstream_repo_url}",
             file=sys.stderr,
         )
         sys.exit(1)
     '''
 
-    # Add the upstream remote if it doesn't already exist.
-    result = run_git(
-        "remote",
-        "show",
-        "upstream",
-        check=False,
-        capture_output=True,
-    )
-
-    if result.returncode != 0:
-        run_git("remote", "add", "upstream", UPSTREAM_URL)
-
     # Fetch upstream main.
-    run_git("fetch", "upstream", "main")
+    run_git("fetch", upstream_repo_url, "main:remotes/upstream/main")
 
-    # Merge upstream/main.
+    # Merge remotes/upstream/main.
     run_git(
         "merge",
-        "upstream/main",
+        "remotes/upstream/main",
         "-m",
-        f"merge the main branch of {UPSTREAM_URL}",
+        f"merge the main branch of {upstream_repo_url}",
     )
 
 
