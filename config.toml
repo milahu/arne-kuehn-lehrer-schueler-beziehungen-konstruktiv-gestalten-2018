@@ -127,6 +127,14 @@ git_repo_mirror_urls = [
 
 upstream_repo_url = "https://github.com/milahu/epub-fxl-scanner"
 
+# scripts/git-push.py reads API tokens from ~/.git-credentials or
+# ~/.config/<app_name>/config.toml. The user config takes precedence:
+# [git_tokens]
+# "github.com" = "YOUR_TOKEN"
+# "gitea.example.org" = "YOUR_TOKEN"
+# Quote hostnames and include the port for non-default HTTP ports.
+app_name = "epub-fxl-scanner"
+
 # Original edition. Uncomment the table header and the fields that apply.
 # [original]
 # language = "en"
