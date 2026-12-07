@@ -22,6 +22,7 @@ book_metadata_attributes = (
     "title",
     "subtitle",
     "editor",
+    "compiler",
     "author",
     "introducer",
     "translator",

@@ -36,6 +36,7 @@ field_label_map_by_language = {
     # german
     "de": {
         "Editor": "Herausgeber",
+        "Compiler": "Zusammensteller",
         "Author": "Autor",
         "Introducer": "Vorwort",
         "Translator": "Übersetzer",
@@ -149,6 +150,7 @@ def readme_sections(config):
     language = config.language
     fields = (
         *metadata_fields(config, "editor"),
+        *metadata_fields(config, "compiler"),
         *metadata_fields(config, "author"),
         *metadata_fields(config, "introducer"),
         *metadata_fields(config, "translator"),
