@@ -40,7 +40,7 @@ field_label_map_by_language = {
         "Introducer": "Vorwort",
         "Translator": "Übersetzer",
         "Contributor": "Mitarbeiter",
-        "Publisher": "Herausgeber",
+        "Publisher": "Verlag",
         "Published": "Veröffentlicht",
         "Edition": "Auflage",
         "Language": "Sprache",
